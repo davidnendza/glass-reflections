@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "id": "enabled",
+      "section": "glass",
+      "key": "enabled",
+      "type": "bool",
+      "default": true,
+      "restart": true,
+      "description": "On: glass reflects the world around it.\nOff: glass looks exactly as in the normal game."
+    },
+    {
+      "id": "debug",
+      "section": "glass",
+      "key": "debug",
+      "type": "bool",
+      "default": false,
+      "restart": true,
+      "description": "On: colour the glass to check the mod works.\nGreen = the reflection found the scene.\nBlue = nothing found, sky shown.\nRed = the mod isn't ready yet, sky shown."
+    },
+    {
+      "id": "f0",
+      "section": "glass",
+      "key": "f0",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "default": 0.04,
+      "restart": true,
+      "description": "How much glass reflects when you look straight at it.\nReal glass is about 0.04. The normal game uses 0.\n0 to 1."
+    },
+    {
+      "id": "max_distance",
+      "section": "glass",
+      "key": "max_distance",
+      "type": "number",
+      "min": 20,
+      "max": 500,
+      "default": 150,
+      "restart": true,
+      "description": "How far reflections reach, in metres.\n20 to 500."
+    },
+    {
+      "id": "steps",
+      "section": "glass",
+      "key": "steps",
+      "type": "int",
+      "min": 8,
+      "max": 64,
+      "default": 28,
+      "restart": true,
+      "description": "How many steps each reflection takes to find the scene.\nMore = fewer gaps, slower.\n8 to 64."
+    }
+  ]
+}

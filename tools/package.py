@@ -7,7 +7,7 @@ mod_ini = open(os.path.join(root, 'mod.ini'), encoding='utf-8').read()
 ver = re.search(r'^version=(.+)$', mod_ini, re.M).group(1).strip()
 mid = re.search(r'^id=(.+)$', mod_ini, re.M).group(1).strip()
 dll = re.search(r'^dll=(.+)$', mod_ini, re.M).group(1).strip()
-files = {n: os.path.join(root, n) for n in ('mod.ini', 'settings.default.ini', 'README.md', 'LICENSE')}
+files = {n: os.path.join(root, n) for n in ('mod.ini', 'settings.default.ini', 'settings.schema.json', 'README.md', 'LICENSE')}
 files[dll] = os.path.join(root, 'build', dll)
 for k, v in files.items():
     assert os.path.isfile(v), 'missing ' + v

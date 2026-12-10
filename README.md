@@ -32,17 +32,20 @@ A shader mod alone can't do this: the game binds no scene or depth texture when 
 It's screen-space: things off screen, or hidden behind something, reflect the sky instead. Looking straight at a
 window, the reflection would show what's behind you, which isn't on screen, so head-on glass mostly shows the sky.
 
-## Settings (`settings.default.ini`, section `[glass]`)
+## Settings
+
+Change them in the SWML window's settings for this mod, or in `settings.default.ini`, section `[glass]`.
+`settings.schema.json` gives the SWML window each setting's type, range and description.
 
 | key | default | |
 |---|---|---|
 | enabled | 1 | 0 = vanilla glass |
 | debug | 0 | 1 = GREEN reflection found the scene, BLUE missed (sky), RED depth texture missing |
-| f0 | 0.04 | reflectance looking straight at glass (vanilla 0) |
+| f0 | 0.04 | how much glass reflects looking straight at it, 0 to 1 (real glass about 0.04, vanilla 0) |
 | max_distance | 150 | metres a reflected ray travels (20 to 500) |
 | steps | 28 | march steps per pixel (8 to 64) |
 
-Restart the game after changing settings.
+On, off, true, false, 1 and 0 all work for `enabled` and `debug`. Restart the game after changing settings.
 
 ## Conflicts
 
