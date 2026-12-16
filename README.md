@@ -7,8 +7,11 @@ An SWML mod (Stormworks Mod Loader) for Stormworks.
 
 ## Install
 
-Download `glass_reflections-<version>.zip` from the [releases](https://github.com/davidnendza/glass-reflections/releases).
-In the SWML window click **Add Mods...** and pick the zip, then start the game through SWML. The Glass Reflections line
+In the SWML launcher, open the **Community** tab, find Glass Reflections and install it, then start the game through
+SWML.
+
+Or download `glass_reflections-<version>.zip` from the [releases](https://github.com/davidnendza/glass-reflections/releases),
+click **Add Mods...** in the SWML window and pick the zip, then start the game through SWML. The Glass Reflections line
 in the SWML window should read "OK - N glass shaders reflecting" once you look at some glass.
 
 - No addon to enable: it works in every save, new or old.
@@ -53,10 +56,10 @@ Any mod that replaces `glass.glslf` / `glass_anim.glslf`: this mod then leaves t
 
 ## Building from source
 
-- `src/glass.cpp`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.0 or later).
+- `src/glass.cpp`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.1 or later).
 - `build.bat`: set `SWML_SDK_DIR` to the SDK folder and `VCVARS` to your `vcvars64.bat`; needs CMake and Ninja.
 - `tools/package.py`: builds the release zip in `dist/`.
 
 ## Licence
 
-All rights reserved; you may download and run the official, unmodified releases. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -1,8 +1,8 @@
 // Glass Reflections: screen-space reflections on Stormworks glass.
 //
 // Vanilla glass.glslf / glass_anim.glslf reflect a two-colour sky gradient. A shader-only mod can't do better: the
-// game doesn't bind a scene or depth texture for the glass pass (tested 2026-12-04, vault note
-// reference-stormworks-reflections-feasibility). So this mod does it from the GL side:
+// game doesn't bind a scene or depth texture for the glass pass (a shader-only version was tried and had nothing to
+// sample). So this mod does it from the GL side:
 //
 // 1. glUseProgram is hooked (driver entry, resolved on the render thread at the first present).
 // 2. The first time a program is used, its shader sources are read back. If it is vanilla glass, the fragment shader
@@ -18,9 +18,9 @@
 //
 // No exe addresses, offsets or byte checks: the only game-specific facts are the shader texts matched below
 // (rom/graphics/shaders glass.glslf, glass_anim.glslf, ocean.glslf) and the uniform/attribute names the game
-// registers for those programs. Rechecked for build 0x6b17ced0 (v1.15.28): shader files unchanged since 2025-10-04,
-// every needle still present once, and the exe registers the same names for glass, glass_anim and ocean as on
-// 0x6b0b0b98. That build adds an editor_glass material (editor-style vertexPosition_in names, not matched here).
+// registers for those programs. The mod checks the shader texts and names at run time: if a needle is missing or a
+// name doesn't line up, that program is left as vanilla glass. The game also has an editor_glass material
+// (editor-style vertexPosition_in names); it is not matched here.
 #include "hooks.h"
 #include "log.h"
 #include "present.h"
@@ -168,8 +168,8 @@ struct Settings {
 } g_cfg;
 
 // ---- the reflection code spliced into vanilla glass ----------------------------------------------------------
-// Inserted after sky_color(). Same logic as the shader-only test (random_idk/realistic_surfaces_backups/
-// glass_ssr_tools/glass_ssr_block.glsl), with the textures renamed so they can't collide with a game uniform.
+// Inserted after sky_color(). Same logic as the earlier shader-only attempt, with the textures renamed so they can't
+// collide with a game uniform.
 const char* kBlock = R"GLSL(
 // ---- Glass Reflections (SWML mod) ----
 uniform mat4 mat_view_proj;            // same uniform the vertex stage uses
