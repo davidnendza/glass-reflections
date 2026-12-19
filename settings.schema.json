@@ -11,15 +11,6 @@
       "description": "On: glass reflects the world around it.\nOff: glass looks exactly as in the normal game."
     },
     {
-      "id": "debug",
-      "section": "glass",
-      "key": "debug",
-      "type": "bool",
-      "default": false,
-      "restart": true,
-      "description": "On: colour the glass to check the mod works.\nGreen = the reflection found the scene.\nBlue = nothing found, sky shown.\nRed = the mod isn't ready yet, sky shown."
-    },
-    {
       "id": "f0",
       "section": "glass",
       "key": "f0",
@@ -51,6 +42,92 @@
       "default": 28,
       "restart": true,
       "description": "How many steps each reflection takes to find the scene.\nMore = fewer gaps, slower.\n8 to 64."
+    },
+    {
+      "id": "bounce_enabled",
+      "section": "bounce",
+      "key": "enabled",
+      "type": "bool",
+      "default": false,
+      "restart": true,
+      "description": "Experimental, off by default. On: light from lamps, spotlights, tube lights, vehicle lights and flashlights bounces off what it hits onto the surroundings.\nScreen-space: light from a spot that is off screen goes away with it, and bounced light passes through window glass.\nCosts about 1 to 1.5 ms of GPU time per frame on a fast card; lower the shadow steps or turn it off if it's slow."
+    },
+    {
+      "id": "bounce_strength",
+      "section": "bounce",
+      "key": "strength",
+      "type": "number",
+      "min": 0,
+      "max": 50,
+      "default": 12,
+      "restart": true,
+      "description": "How bright the bounced light is.\n0 to 50."
+    },
+    {
+      "id": "bounce_radius",
+      "section": "bounce",
+      "key": "radius",
+      "type": "number",
+      "min": 0.5,
+      "max": 30,
+      "default": 12,
+      "restart": true,
+      "description": "How far bounced light reaches, in metres.\n0.5 to 30."
+    },
+    {
+      "id": "bounce_sun",
+      "section": "bounce",
+      "key": "sun",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "restart": true,
+      "description": "How much light from the sun, moon and sky bounces too.\n0 = only lamps and other lights. 1 = all light."
+    },
+    {
+      "id": "bounce_mode",
+      "section": "bounce",
+      "key": "mode",
+      "type": "int",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "restart": true,
+      "description": "1 = lit areas on screen act as small lights, so bounced light spreads across the room (up to Reach).\n0 = older version: only surfaces close to the lit spot."
+    },
+    {
+      "id": "bounce_shadows",
+      "section": "bounce",
+      "key": "shadows",
+      "type": "int",
+      "min": 0,
+      "max": 16,
+      "default": 6,
+      "restart": true,
+      "description": "Shadows for the bounced light (mode 1 only).\n0 = off: bounced light passes through walls and objects.\n1 to 16 = steps checked per light; more = fewer gaps, slower.\nMode 0 always uses its own short check."
+    },
+    {
+      "id": "bounce_blur",
+      "section": "bounce",
+      "key": "blur",
+      "type": "int",
+      "min": 0,
+      "max": 3,
+      "default": 1,
+      "restart": true,
+      "description": "Smoothing passes for the bounced light.\n0 = off, 1 to 3 = smoother; removes grain (from the shadows in mode 1, from the sampling in mode 0)."
+    },
+    {
+      "id": "bounce_samples",
+      "section": "bounce",
+      "key": "samples",
+      "type": "int",
+      "min": 4,
+      "max": 32,
+      "default": 12,
+      "restart": true,
+      "description": "Samples per pixel for mode 0.\nMore = smoother, slower.\n4 to 32."
     }
   ]
 }

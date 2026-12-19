@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.3.0 (2026-12-19)
+
+- New, experimental, off by default: bounce light (section `[bounce]`). Light from lamps, spotlights, tube lights,
+  vehicle lights and the flashlight bounces off what it hits onto the surroundings, with screen-space shadows and
+  smoothing. Settings: enabled, strength, radius, sun, mode, shadows, blur, samples.
+- The SWML settings window shows readable names for every setting.
+- With bounce light on, the status line ends with its state (on, waiting, or off). "disabled in settings" now reads
+  "glass reflections off in settings".
+- Settings are kept across updates in `settings.overrides.ini` (written by the SWML settings window); don't edit
+  `settings.default.ini`, an update replaces it.
+- Debug colours (`[glass] debug`) are no longer in the release build; `build.bat dev` builds a development DLL with
+  them and other research tools.
+
+## 0.1.5 (2026-12-15)
+
+- SWML Community release: MIT licence, multiplayer = local, server = off.
+
+## 0.1.4 (2026-12-09)
+
+- Settings schema for the SWML settings window.
+
+## 0.1.3 (2026-12-09)
+
+- Rebuilt for Stormworks 1.15.28.
