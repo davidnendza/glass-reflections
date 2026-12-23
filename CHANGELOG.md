@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 (2026-12-22)
+
+- Fixed: with bounce light on, the picture could flash black for one frame every few seconds. One pixel right at the
+  camera (depth 0) was enough to spoil the bounce light of the whole screen.
+- Fixed: with a camera monitor on, the mod rebuilt its copy of the scene twice per frame and filled its log.
+
 ## 0.3.0 (2026-12-19)
 
 - New, experimental, off by default: bounce light (section `[bounce]`). Light from lamps, spotlights, tube lights,

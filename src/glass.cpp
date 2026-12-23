@@ -684,8 +684,15 @@ DWORD g_render_thread = 0;
 uint64_t g_frame = 0;
 GLuint g_prev_program = 0;
 GLuint g_view_z_tex = 0;          // captured from the ocean pass
-GLuint g_scene_tex = 0, g_scene_fbo = 0;
-int g_scene_w = 0, g_scene_h = 0;
+GLuint g_scene_tex = 0, g_scene_fbo = 0; // the scene copy in use: one of g_scene_slots
+// One scene copy per view size: a camera monitor draws glass at its own size in the same frame as the main view, and
+// a single target would be reallocated twice every frame.
+struct SceneSlot {
+    GLuint tex = 0, fbo = 0;
+    int w = 0, h = 0;
+    uint64_t last_use = 0;
+} g_scene_slots[4];
+uint64_t g_scene_use = 0;
 uint64_t g_copied_frame = ~0ull;
 GLint g_copied_fbo = -1;
 bool g_feedback_logged = false;
@@ -693,13 +700,22 @@ uint64_t g_glass_uses = 0, g_calls = 0;
 
 bool ensure_scene_target(int w, int h)
 {
-    if (g_scene_tex && w == g_scene_w && h == g_scene_h) return true;
+    SceneSlot* slot = &g_scene_slots[0];
+    for (auto& c : g_scene_slots) {
+        if (c.tex && c.w == w && c.h == h) {
+            c.last_use = ++g_scene_use;
+            g_scene_tex = c.tex;
+            g_scene_fbo = c.fbo;
+            return true;
+        }
+        if (c.last_use < slot->last_use) slot = &c; // free, or the one unused the longest
+    }
     GLint active = 0, bound = 0, draw = 0;
     p_glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
     p_glActiveTexture(GL_TEXTURE0 + GLenum(g_units - 2));
     p_glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
-    if (!g_scene_tex) p_glGenTextures(1, &g_scene_tex);
-    p_glBindTexture(GL_TEXTURE_2D, g_scene_tex);
+    if (!slot->tex) p_glGenTextures(1, &slot->tex);
+    p_glBindTexture(GL_TEXTURE_2D, slot->tex);
     p_glTexImage2D(GL_TEXTURE_2D, 0, GLint(GL_RGBA16F), w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -709,17 +725,21 @@ bool ensure_scene_target(int w, int h)
     p_glActiveTexture(GLenum(active));
 
     p_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
-    if (!g_scene_fbo) p_glGenFramebuffers(1, &g_scene_fbo);
-    p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene_fbo);
-    p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scene_tex, 0);
+    if (!slot->fbo) p_glGenFramebuffers(1, &slot->fbo);
+    p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, slot->fbo);
+    p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot->tex, 0);
     GLenum st = p_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
     p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(draw));
+    slot->w = slot->h = 0;
     if (st != GL_FRAMEBUFFER_COMPLETE) {
         swlog("scene copy target incomplete (0x%x)", st);
         return false;
     }
-    g_scene_w = w;
-    g_scene_h = h;
+    slot->w = w;
+    slot->h = h;
+    slot->last_use = ++g_scene_use;
+    g_scene_tex = slot->tex;
+    g_scene_fbo = slot->fbo;
     swlog("scene copy target %dx%d", w, h);
     return true;
 }
@@ -803,7 +823,12 @@ void capture_from_ocean(const Prog& ocean, GLuint ocean_id)
     p_glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
     p_glActiveTexture(GLenum(active));
     if (GLuint(tex) != g_view_z_tex) {
-        swlog("view-z texture %u (ocean unit %d)", GLuint(tex), unit);
+        // every view has its own, so with a camera monitor on this changes twice a frame: log only the first few
+        static int logged = 0;
+        if (logged < 8) {
+            ++logged;
+            swlog("view-z texture %u (ocean unit %d)", GLuint(tex), unit);
+        }
         g_view_z_tex = GLuint(tex);
     }
 }
@@ -829,6 +854,9 @@ const char* kBounceCommon = R"GLSL(#version 330 core
 const float GB_NEAR = 0.025, GB_FAR = 20100.0, GB_C = 0.01;
 const float GB_FC = log2(GB_FAR * GB_C + 1.0);
 float gb_lin(float d) { return (exp2(d * GB_FC) - 1.0) / GB_C; }  // log depth -> view depth (m), as light.glslf
+// A depth that can be turned into a position. A surface touching the near plane has depth 0: gb_delin would divide by
+// zero, and one NaN position in a tile light reaches every pixel on screen. Written so that NaN gives false.
+bool gb_depth_ok(float d) { return d < 0.9999 && gb_lin(d) > 0.5 * GB_NEAR; }
 float gb_delin(float z) { return ((GB_FAR + GB_NEAR - 2.0 * GB_NEAR * GB_FAR / z) / (GB_FAR - GB_NEAR)) * 0.5 + 0.5; }
 )GLSL";
 
@@ -855,11 +883,11 @@ void main()
     ivec2 hp = ivec2(gl_FragCoord.xy);
     ivec2 fp = min(hp * 2, ivec2(gb_screen) - 1);
     float d = texelFetch(gb_depth, fp, 0).r;
-    if(d >= 0.9999) { o = vec4(0.0, 0.0, 0.0, -1.0); return; }
+    if(!gb_depth_ok(d)) { o = vec4(0.0, 0.0, 0.0, -1.0); return; }
     float z = gb_lin(d);
     vec3 N = texelFetch(gb_normal, fp, 0).xyz;
     float nn = dot(N, N);
-    if(nn < 1e-6) { o = vec4(0.0, 0.0, 0.0, z); return; }
+    if(!(nn > 1e-6 && nn < 1e6)) { o = vec4(0.0, 0.0, 0.0, z); return; }
     N *= inversesqrt(nn);
     vec2 uv = (vec2(fp) + 0.5) / gb_screen;
     vec3 P = gb_wpos(uv, z);
@@ -877,11 +905,11 @@ void main()
         if(any(lessThan(sp, vec2(0.0))) || any(greaterThanEqual(sp, gb_screen))) continue;
         ivec2 si = ivec2(sp);
         float sd = texelFetch(gb_depth, si, 0).r;
-        if(sd >= 0.9999) continue;
+        if(!gb_depth_ok(sd)) continue;
         float sz = gb_lin(sd);
         vec3 Ns = texelFetch(gb_normal, si, 0).xyz;
         float ns = dot(Ns, Ns);
-        if(ns < 1e-6) continue;
+        if(!(ns > 1e-6 && ns < 1e6)) continue;
         Ns *= inversesqrt(ns);
         vec3 dv = gb_wpos((vec2(si) + 0.5) / gb_screen, sz) - P;
         float d2 = dot(dv, dv);
@@ -893,7 +921,7 @@ void main()
         vec3 L = texelFetch(gb_lit, si, 0).rgb;
         if(gb_have_sun == 1) L -= (1.0 - gb_sun) * texelFetch(gb_lit_sun, si, 0).rgb;
         L = clamp(L, vec3(0.0), vec3(GB_MAX_RADIANCE));
-        if(dot(L, vec3(1.0)) < 1e-4) continue;
+        if(!(dot(L, vec3(1.0)) >= 1e-4)) continue;
         float vis = 1.0;
         for(int k = 1; k <= GB_OCC_STEPS; k++)
         {
@@ -920,7 +948,7 @@ void main()
 {
     ivec2 fp = ivec2(gl_FragCoord.xy);
     float d = texelFetch(gb_depth, fp, 0).r;
-    if(d >= 0.9999) { o = vec4(0.0); return; }
+    if(!gb_depth_ok(d)) { o = vec4(0.0); return; }
     float z = gb_lin(d);
     vec2 h = vec2(fp) * 0.5; // half-res texel hp holds full-res pixel 2*hp
     ivec2 h0 = ivec2(floor(h));
@@ -940,6 +968,7 @@ void main()
         wsum += w;
     }
     vec3 E = wsum > 1e-4 ? sum / wsum : vec3(0.0);
+    if(!(dot(E, vec3(1.0)) < 1e6)) E = vec3(0.0);   // never add NaN or Inf to the game's picture
     if(gb_debug == 1) o = vec4(E * gb_strength, 1.0);   // only the bounce light, no albedo (blend off)
     else o = vec4(E * texelFetch(gb_color, fp, 0).rgb * gb_strength, 0.0);
 }
@@ -1004,7 +1033,7 @@ void main()
     vec4 cp = gb_inv * vec4(0.0, 0.0, -1.0, 1.0);
     vec3 cam = cp.xyz / cp.w;
     vec3 ps = vec3(0.0), ns = vec3(0.0), fl = vec3(0.0);
-    float wsum = 0.0, asum = 0.0;
+    float wsum = 0.0, asum = 0.0, bad = 0.0;
     for(int y = 0; y < 4; y++)
     for(int x = 0; x < 4; x++)
     {
@@ -1012,14 +1041,15 @@ void main()
         if(fp.x >= int(gb_screen.x) || fp.y >= int(gb_screen.y)) continue;
         float d = texelFetch(gb_depth, fp, 0).r;
         if(d >= 0.9999) continue;
+        if(!gb_depth_ok(d)) { bad += 1.0; continue; }
         vec3 L = texelFetch(gb_lit, fp, 0).rgb;
         if(gb_have_sun == 1) L -= (1.0 - gb_sun) * texelFetch(gb_lit_sun, fp, 0).rgb;
         L = clamp(L, vec3(0.0), vec3(GB_MAX_RADIANCE));
         float lum = dot(L, vec3(0.2126, 0.7152, 0.0722));
-        if(lum < 1e-4) continue;
+        if(!(lum >= 1e-4)) continue;
         vec3 N = texelFetch(gb_normal, fp, 0).xyz;
         float nn = dot(N, N);
-        if(nn < 1e-6) continue;
+        if(!(nn > 1e-6 && nn < 1e6)) continue;
         N *= inversesqrt(nn);
         float z = gb_lin(d);
         vec2 uv = (vec2(fp) + 0.5) / gb_screen;
@@ -1028,16 +1058,17 @@ void main()
         float cosv = max(dot(N, normalize(cam - P)), 0.2);
         float A = px * px * 4.0 / cosv;   // each sample stands for 2x2 pixels of surface
         float w = lum * A;
+        if(!(w > 0.0 && w < 1e12 && dot(P - cam, P - cam) < 4.0 * GB_FAR * GB_FAR)) { bad += 1.0; continue; }
         ps += P * w;
         ns += N * w;
         fl += L * A;
         wsum += w;
         asum += A;
     }
-    if(wsum <= 0.0) { o0 = vec4(0.0); o1 = vec4(0.0); o2 = vec4(0.0); return; }
+    if(!(wsum > 0.0)) { o0 = vec4(0.0); o1 = vec4(0.0); o2 = vec4(0.0, 0.0, 0.0, bad); return; }
     o0 = vec4(ps / wsum, wsum);
     o1 = vec4(fl, asum);
-    o2 = vec4(ns / wsum, 0.0);
+    o2 = vec4(ns / wsum, bad);
 }
 )GLSL";
 
@@ -1057,12 +1088,15 @@ void main()
     ivec2 bs = textureSize(gb_b0, 0);
     ivec2 lo = t * bs / tiles, hi = (t + 1) * bs / tiles;
     vec3 ps = vec3(0.0), ns = vec3(0.0), fl = vec3(0.0);
-    float wsum = 0.0, asum = 0.0;
+    float wsum = 0.0, asum = 0.0, bad = 0.0;
     for(int y = lo.y; y < hi.y; y++)
     for(int x = lo.x; x < hi.x; x++)
     {
         vec4 a = texelFetch(gb_b0, ivec2(x, y), 0);
-        if(a.w <= 0.0) continue;
+#ifdef GB_COUNT_BAD
+        bad += texelFetch(gb_b2, ivec2(x, y), 0).w;
+#endif
+        if(!(a.w > 0.0)) continue;
         vec4 f = texelFetch(gb_b1, ivec2(x, y), 0);
         ps += a.xyz * a.w;
         ns += texelFetch(gb_b2, ivec2(x, y), 0).xyz * a.w;
@@ -1070,10 +1104,10 @@ void main()
         asum += f.a;
         wsum += a.w;
     }
-    if(wsum <= 0.0) { o0 = vec4(0.0); o1 = vec4(0.0); o2 = vec4(0.0); return; }
+    if(!(wsum > 0.0)) { o0 = vec4(0.0); o1 = vec4(0.0); o2 = vec4(0.0, 0.0, 0.0, bad); return; }
     o0 = vec4(ps / wsum, wsum);
     o1 = vec4(fl, asum);
-    o2 = vec4(ns / wsum, 0.0);
+    o2 = vec4(ns / wsum, bad);
 }
 )GLSL";
 
@@ -1107,7 +1141,7 @@ float gb_visible(vec3 P, vec3 L, float jitter)
         vec2 px = (c.xy / c.w * 0.5 + 0.5) * gb_screen;
         if(any(lessThan(px, vec2(0.0))) || any(greaterThanEqual(px, gb_screen))) continue;
         float sd = texelFetch(gb_depth, ivec2(px), 0).r;
-        if(sd >= 0.9999) continue;
+        if(!gb_depth_ok(sd)) continue;
         float in_front = c.w - gb_lin(sd);
         if(in_front > 0.08 + 0.01 * c.w && in_front < 1.5 + 0.1 * c.w) return 0.0;
     }
@@ -1125,11 +1159,11 @@ bool gb_contrib(ivec2 t, vec3 P, vec3 N, out vec3 c, out vec3 L)
 {
     c = vec3(0.0); L = vec3(0.0);
     vec4 a = texelFetch(gb_t0, t, 0);
-    if(a.w <= 0.0) return false;
+    if(!(a.w > 0.0)) return false;
     vec3 dv = a.xyz - P;
     float d2 = dot(dv, dv);
     float dist = sqrt(d2);
-    if(dist > gb_radius) return false;
+    if(!(dist <= gb_radius)) return false;
     vec3 dir = dv / max(dist, 1e-4);
     float cr = dot(N, dir);
     if(cr <= 0.0) return false;
@@ -1149,11 +1183,11 @@ void main()
     ivec2 hp = ivec2(gl_FragCoord.xy);
     ivec2 fp = min(hp * 2, ivec2(gb_screen) - 1);
     float d = texelFetch(gb_depth, fp, 0).r;
-    if(d >= 0.9999) { o = vec4(0.0, 0.0, 0.0, -1.0); return; }
+    if(!gb_depth_ok(d)) { o = vec4(0.0, 0.0, 0.0, -1.0); return; }
     float z = gb_lin(d);
     vec3 N = texelFetch(gb_normal, fp, 0).xyz;
     float nn = dot(N, N);
-    if(nn < 1e-6) { o = vec4(0.0, 0.0, 0.0, z); return; }
+    if(!(nn > 1e-6 && nn < 1e6)) { o = vec4(0.0, 0.0, 0.0, z); return; }
     N *= inversesqrt(nn);
     vec3 P = gb_wpos((vec2(fp) + 0.5) / gb_screen, z);
     vec3 Po = P + N * (0.03 + 0.003 * z);   // march start lifted off the surface
@@ -1171,7 +1205,7 @@ void main()
         total += lum;
         maxlum = max(maxlum, lum);
     }
-    if(total <= 0.0) { o = vec4(0.0, 0.0, 0.0, z); return; }
+    if(!(total > 0.0)) { o = vec4(0.0, 0.0, 0.0, z); return; }
     // the strongest light is always marched, so the weak ones always have a visibility to borrow
     float cut = min(total * gb_shadow_min, maxlum);
     vec3 E = vec3(0.0), weak = vec3(0.0);
@@ -1267,6 +1301,9 @@ GLuint build_program(const char* body, const char* name)
     char defs[256];
     snprintf(defs, sizeof defs, "#define GB_SAMPLES %d\n#define GB_OCC_STEPS 3\n#define GB_MAX_RADIANCE 16.0\n#define GB_TILES_X %d\n#define GB_TILES_Y %d\n",
              g_cfg.bounce_samples, kTilesX, kTilesY);
+#if GLASS_DEV
+    strcat_s(defs, "#define GB_COUNT_BAD\n");
+#endif
     std::string common = kBounceCommon;
     size_t nl = common.find('\n');
     std::string fsrc = common.substr(0, nl + 1) + defs + common.substr(nl + 1) + body;
@@ -1642,6 +1679,38 @@ void bounce_probe()
 
 FILETIME g_live_time{};
 std::wstring g_live_probe;
+// The blocks and tiles passes count the input pixels they had to reject (depth 0 at the near plane...); log them.
+void bounce_count_bad()
+{
+    if (g_cfg.bounce_mode != 1) return;
+    if (!p_glReadPixels) p_glReadPixels = reinterpret_cast<glReadPixels_t>(gl_proc("glReadPixels"));
+    if (!p_glBindBuffer) p_glBindBuffer = reinterpret_cast<glBindBuffer_t>(gl_proc("glBindBuffer"));
+    if (!p_glReadPixels || !p_glBindBuffer) return;
+    static float px[kTilesX * kTilesY * 4];
+    GLint pack = 0;
+    p_glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+    p_glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    p_glBindFramebuffer(GL_READ_FRAMEBUFFER, g_b.fbo_tiles);
+    p_glReadBuffer(GL_COLOR_ATTACHMENT0 + 2);
+    p_glReadPixels(0, 0, kTilesX, kTilesY, GL_RGBA, T_FLOAT, px);
+    p_glReadBuffer(GL_COLOR_ATTACHMENT0);
+    p_glBindBuffer(GL_PIXEL_PACK_BUFFER, GLuint(pack));
+    float bad = 0;
+    int tile = -1;
+    for (int k = 0; k < kTilesX * kTilesY; ++k)
+        if (px[k * 4 + 3] > 0) {
+            bad += px[k * 4 + 3];
+            tile = k;
+        }
+    static uint64_t frames = 0, last_log = 0;
+    if (bad <= 0) return;
+    ++frames;
+    if (last_log && g_frame - last_log < 30) return;
+    last_log = g_frame;
+    swlog("bounce: %.0f bad input pixels rejected (last in tile %d,%d); %llu such frames so far", bad, tile % kTilesX,
+          tile / kTilesX, static_cast<unsigned long long>(frames));
+}
+
 void live_tick()
 {
     std::wstring path = std::wstring(mod_dir()) + L"\\live.ini";
@@ -1878,6 +1947,7 @@ void bounce_run(GLuint current)
 
 #if GLASS_DEV
     gpu_timer_end();
+    bounce_count_bad();
     if (g_b.probe_pending) {
         g_b.probe_pending = false;
         bounce_probe();
