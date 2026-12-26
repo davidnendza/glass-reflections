@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 (2026-12-26)
+
+- Fixed: bounce light flickered, more so the further you are from the middle of the map. Its light amounts were worked
+  out from world positions, which are not exact enough out there; now everything is relative to the camera.
+- Fixed: small bright rooms (white walls, ceiling lights) turned plain white. The strength setting is a boost for dark
+  places and now fades where there is plenty of bounce light already.
+
 ## 0.3.1 (2026-12-22)
 
 - Fixed: with bounce light on, the picture could flash black for one frame every few seconds. One pixel right at the

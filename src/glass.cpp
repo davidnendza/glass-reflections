@@ -852,6 +852,7 @@ void use_original(GLuint p); // the real glUseProgram (defined after the hook)
 // and thin walls can leak.
 const char* kBounceCommon = R"GLSL(#version 330 core
 const float GB_NEAR = 0.025, GB_FAR = 20100.0, GB_C = 0.01;
+const float GB_BOOST_LIMIT = 0.25;   // most light the boost (strength above 1) may add, in the lit target's units
 const float GB_FC = log2(GB_FAR * GB_C + 1.0);
 float gb_lin(float d) { return (exp2(d * GB_FC) - 1.0) / GB_C; }  // log depth -> view depth (m), as light.glslf
 // A depth that can be turned into a position. A surface touching the near plane has depth 0: gb_delin would divide by
@@ -969,8 +970,13 @@ void main()
     }
     vec3 E = wsum > 1e-4 ? sum / wsum : vec3(0.0);
     if(!(dot(E, vec3(1.0)) < 1e6)) E = vec3(0.0);   // never add NaN or Inf to the game's picture
-    if(gb_debug == 1) o = vec4(E * gb_strength, 1.0);   // only the bounce light, no albedo (blend off)
-    else o = vec4(E * texelFetch(gb_color, fp, 0).rgb * gb_strength, 0.0);
+    // Strength above 1 is a boost for dark places. It fades where there is plenty of bounce light already (a small
+    // white room), or the walls there turn plain white.
+    float lum = dot(E, vec3(0.2126, 0.7152, 0.0722));
+    float extra = max(gb_strength - 1.0, 0.0);
+    E *= min(gb_strength, 1.0) + extra / (1.0 + lum * extra / GB_BOOST_LIMIT);
+    if(gb_debug == 1) o = vec4(E, 1.0);   // only the bounce light, no albedo (blend off)
+    else o = vec4(E * texelFetch(gb_color, fp, 0).rgb, 0.0);
 }
 )GLSL";
 
@@ -1378,6 +1384,28 @@ bool invert4(const float* m, float* out)
     return true;
 }
 
+// The same inverse view-projection with the camera at the origin. The game's holds world coordinates: a few hundred
+// metres from the world origin, positions rebuilt with it are a millimetre off, a different one after every tiny camera
+// movement. That is as much as a pixel is wide up close, so the light a block gives off changed every frame.
+// Columns 0 and 1 are the camera's right and up axes (scaled by the field of view) and hold no position; the view
+// direction is their cross product; row 3 gives 1 / view depth.
+void camera_relative(float* m)
+{
+    const double r[3] = {m[0], m[1], m[2]}, u[3] = {m[4], m[5], m[6]};
+    double f[3] = {u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0]};
+    const double len = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (!(len > 0.0)) return;
+    // towards the far plane: a point half way in depth minus the one on the near plane
+    double side = 0.0;
+    const double wn = double(m[15]) - m[11], wm = m[15];
+    for (int i = 0; i < 3; ++i) side += f[i] * (m[12 + i] / wm - (double(m[12 + i]) - m[8 + i]) / wn);
+    const double k = (side < 0.0 ? -1.0 : 1.0) / len;
+    for (int i = 0; i < 3; ++i) {
+        m[8 + i] = 0.0f;
+        m[12 + i] = float(f[i] * k);
+    }
+}
+
 using glDrawBuffers_t = void(WINAPI*)(GLsizei, const GLenum*);
 glDrawBuffers_t p_glDrawBuffers = nullptr;
 constexpr GLenum GL_RGBA32F = 0x8814;
@@ -1593,7 +1621,10 @@ void bounce_sun_ends(const Prog& sun)
     g_b.gnormal = bound_texture_of(g_b.sun_prog, sun.loc_gnormal);
     g_b.gcolor = bound_texture_of(g_b.sun_prog, sun.loc_gcolor);
     g_b.gdepth = bound_texture_of(g_b.sun_prog, sun.loc_gdepth);
-    if (sun.loc_inv >= 0) p_glGetUniformfv(g_b.sun_prog, sun.loc_inv, g_b.inv);
+    if (sun.loc_inv >= 0) {
+        p_glGetUniformfv(g_b.sun_prog, sun.loc_inv, g_b.inv);
+        camera_relative(g_b.inv);
+    }
     bool ok = g_b.gnormal && g_b.gcolor && g_b.gdepth && sun.loc_inv >= 0;
     if (ok) {
         p_glDisable(GL_SCISSOR_TEST);
